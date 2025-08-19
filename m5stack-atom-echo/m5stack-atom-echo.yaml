@@ -117,6 +117,12 @@ voice_assistant:
         green: 0%
         brightness: 100%
         effect: none
+    # Resets timer on tts - sww inactive 10m+ failed reply bugfix
+    - if:
+        condition:
+          lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+        then:
+          - script.execute: assistant_watchdog
   on_end:
     # Handle the "nevermind" case where there is no announcement
     - wait_until:
@@ -150,6 +156,12 @@ voice_assistant:
   on_client_connected:
     - delay: 2s  # Give the api server time to settle
     - script.execute: start_wake_word
+    # Starts timer - sww inactive 10m+ failed reply bugfix
+    - if:
+        condition:
+          lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+        then:
+          - script.execute: assistant_watchdog
   on_client_disconnected:
     - script.execute: stop_wake_word
   on_timer_finished:
@@ -287,6 +299,35 @@ script:
             lambda: return id(wake_word_engine_location).state == "On device";
           then:
             - micro_wake_word.stop:
+
+  # A fix for failed initial reply after 10+ min inactivity (bug appears to only affect sww)
+  # Restarts sww voice_assistant pipeline after idle for 5 minutes
+  - id: assistant_watchdog
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+          then:
+            - delay: 300s
+            - voice_assistant.stop:
+            # Just in case mww is somehow active
+            - if:
+                condition:
+                  - micro_wake_word.is_running
+                then:
+                  - micro_wake_word.stop:
+                  - lambda: id(va).set_use_wake_word(true);
+            - wait_until:
+                condition:
+                  or:
+                    - not:
+                        - voice_assistant.is_running
+                    - not:
+                        - micro_wake_word.is_running
+            - delay: 2000ms
+            - voice_assistant.start_continuous:
+            - script.execute: assistant_watchdog
 
 switch:
   - platform: template
